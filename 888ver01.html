@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>8-8-8 Daily Timer</title>
+<style>
+  :root{
+    --bg:#0b1220;--card:#0f1724;--muted:#9aa4b2;--accent:#60a5fa;--good:#34d399;
+  }
+  [data-theme="light"]{
+    --bg:#f6f8fb;--card:#ffffff;--muted:#556070;--accent:#2563eb;--good:#059669;
+    color:#0b1220;
+  }
+  html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial;background:var(--bg);color:#e6eef8}
+  .app{max-width:1000px;margin:28px auto;padding:20px}
+  header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+  .brand{font-weight:700;font-size:20px}
+  .controls{display:flex;gap:10px;align-items:center}
+  .card{background:var(--card);padding:16px;border-radius:12px;margin-bottom:12px}
+  .grid{display:grid;grid-template-columns:1fr 300px;gap:16px}
+  .phase-cards{display:flex;gap:12px}
+  .phase{flex:1;padding:12px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent)}
+  .phase.active{box-shadow:0 6px 18px rgba(0,0,0,0.6);border:1px solid rgba(255,255,255,0.04)}
+  .tiny{color:var(--muted);font-size:13px}
+  .big{font-size:40px;font-weight:600}
+  .timeline{height:92px;position:relative}
+  .bar{height:10px;background:rgba(255,255,255,0.04);border-radius:6px;position:relative;margin-top:18px;overflow:hidden}
+  .segment{height:100%;position:absolute;top:0}
+  .now{position:absolute;top:-18px;transform:translateX(-50%);color:var(--accent);font-weight:700}
+  .progress{height:10px;background:rgba(255,255,255,0.04);border-radius:6px;overflow:hidden}
+  .progress > i{display:block;height:100%;background:var(--accent);width:0%}
+  .settings{min-width:260px}
+  select,input[type=radio]{background:transparent;color:inherit;border:1px solid rgba(255,255,255,0.06);padding:8px;border-radius:6px}
+  footer{margin-top:18px;color:var(--muted);font-size:13px}
+  .row{display:flex;gap:8px;align-items:center}
+  .time-large{font-variant-numeric:tabular-nums;font-size:28px;margin-top:6px}
+  @media (max-width:900px){ .grid{grid-template-columns:1fr} .settings{order:99} .phase-cards{flex-direction:column} }
+</style>
+</head>
+<body>
+<div id="root" class="app" data-theme="dark">
+  <header>
+    <div class="brand">8-8-8 Daily Timer</div>
+    <div class="controls">
+      <div>Day start:</div>
+      <select id="dayStartSelect"></select>
+      <button id="themeToggle">☾</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <main>
+      <section class="card">
+        <div class="tiny">TODAY</div>
+        <div id="currentPhase" class="big">STUDY</div>
+        <div id="remainingLarge" class="time-large">05:32:18</div>
+        <div class="tiny">remaining</div>
+      </section>
+
+      <section class="card timeline">
+        <div class="tiny" id="dayStartLabel">Day starts at 06:00</div>
+        <div class="bar" id="timelineBar" aria-hidden="true">
+          <div class="segment" style="left:0%;width:33.333%;background:rgba(96,165,250,0.12)"></div>
+          <div class="segment" style="left:33.333%;width:33.333%;background:rgba(34,197,94,0.08)"></div>
+          <div class="segment" style="left:66.666%;width:33.333%;background:rgba(147,51,234,0.06)"></div>
+          <div id="nowIndicator" class="now" style="left:0%">▼ NOW</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:8px;color:var(--muted)" id="timelineLabels">
+          <span>06:00</span><span>14:00</span><span>22:00</span><span>06:00</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="phase-cards" id="phaseCards">
+          <!-- cards created by JS -->
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="tiny">TODAY</div>
+        <div class="progress" style="margin-top:10px;margin-bottom:8px"><i id="dayProgressBar"></i></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px" id="phaseProgressGrid">
+          <!-- progress created by JS -->
+        </div>
+      </section>
+    </main>
+
+    <aside class="settings card">
+      <div><div class="tiny">Settings</div></div>
+      <div style="margin-top:8px">
+        <label class="tiny">Day Start</label><br>
+        <select id="dayStartSelectAside"></select>
+      </div>
+      <div style="margin-top:12px">
+        <div class="tiny">Theme</div>
+        <div style="margin-top:8px">
+          <label><input type="radio" name="theme" value="dark" checked> Dark </label>
+          <label style="margin-left:8px"><input type="radio" name="theme" value="light"> Light </label>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <footer>8-8-8 Daily Timer — Structure the day. Don't chase the clock.</footer>
+</div>
+
+<script>
+(function(){
+  // Constants and utilities
+  const PHASES = ['STUDY','WORK','REST'];
+  const MS_HOUR = 3600*1000;
+  const STORAGE_KEY = 'eight88.settings';
+
+  function clamp(n, min = 0, max = 1){ return Math.max(min, Math.min(max, n)); }
+  function hoursToMs(h){ return h * MS_HOUR; }
+  function pad(n){ return String(n).padStart(2,'0'); }
+  function fmtHMS(ms){
+    const s = Math.max(0, Math.floor(ms/1000));
+    const hh = Math.floor(s/3600);
+    const mm = Math.floor((s%3600)/60);
+    const ss = s%60;
+    return pad(hh)+':'+pad(mm)+':'+pad(ss);
+  }
+  function fmtHMShort(ms){
+    const s = Math.max(0, Math.floor(ms/1000));
+    const h = Math.floor(s/3600);
+    const m = Math.floor((s%3600)/60);
+    return `${h}h ${m}m`;
+  }
+
+  // computeSchedule ensures studyStart <= t < studyStart + 24h
+  function computeSchedule(dayStartHour, t){
+    const d = new Date(t);
+    const candidate = new Date(d);
+    candidate.setHours(dayStartHour,0,0,0);
+    let dayStart = candidate.getTime();
+    if (t < dayStart) dayStart -= 24*MS_HOUR;
+    // now dayStart <= t
+    const studyStart = dayStart;
+    const workStart = studyStart + hoursToMs(8);
+    const restStart = studyStart + hoursToMs(16);
+    let idx = Math.floor((t - studyStart) / hoursToMs(8));
+    idx = ((idx % 3) + 3) % 3;
+    const phaseStarts = [studyStart, workStart, restStart];
+    const phaseEnds = phaseStarts.map(s => s + hoursToMs(8));
+    return { dayStart, phaseIndex: idx, phaseStarts, phaseEnds };
+  }
+
+  // Settings
+  let settings = { dayStart: 6, theme: 'dark' };
+  try{
+    const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    if (typeof s.dayStart === 'number') settings.dayStart = s.dayStart;
+    if (s.theme === 'light' || s.theme === 'dark') settings.theme = s.theme;
+  }catch(e){ /* ignore */ }
+
+  // DOM
+  const root = document.getElementById('root');
+  const dayStartSelect = document.getElementById('dayStartSelect');
+  const dayStartSelectAside = document.getElementById('dayStartSelectAside');
+  const themeToggle = document.getElementById('themeToggle');
+  const currentPhaseEl = document.getElementById('currentPhase');
+  const remainingLargeEl = document.getElementById('remainingLarge');
+  const nowIndicator = document.getElementById('nowIndicator');
+  const dayStartLabel = document.getElementById('dayStartLabel');
+  const timelineLabels = document.getElementById('timelineLabels');
+  const phaseCardsContainer = document.getElementById('phaseCards');
+  const dayProgressBar = document.getElementById('dayProgressBar');
+  const phaseProgressGrid = document.getElementById('phaseProgressGrid');
+
+  // Populate selects
+  for (let i=0;i<24;i++){
+    const text = pad(i)+':00';
+    const opt = document.createElement('option'); opt.value = String(i); opt.textContent = text;
+    const opt2 = opt.cloneNode(true);
+    dayStartSelect.appendChild(opt);
+    dayStartSelectAside.appendChild(opt2);
+  }
+  dayStartSelect.value = String(settings.dayStart);
+  dayStartSelectAside.value = String(settings.dayStart);
+
+  // Theme init
+  function applyTheme(t){
+    root.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+    themeToggle.textContent = t === 'light' ? '☀' : '☾';
+    // radio sync
+    const radios = document.querySelectorAll('input[name="theme"]');
+    radios.forEach(r => r.checked = (r.value === t));
+  }
+  applyTheme(settings.theme);
+
+  // Event handlers
+  function saveSettings(){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  }
+  dayStartSelect.addEventListener('change', e => {
+    settings.dayStart = Number(e.target.value);
+    dayStartSelectAside.value = String(settings.dayStart);
+    saveSettings();
+    // immediate UI update handled in animation loop
+  });
+  dayStartSelectAside.addEventListener('change', e => {
+    settings.dayStart = Number(e.target.value);
+    dayStartSelect.value = String(settings.dayStart);
+    saveSettings();
+  });
+  themeToggle.addEventListener('click', () => {
+    settings.theme = settings.theme === 'light' ? 'dark' : 'light';
+    applyTheme(settings.theme);
+    saveSettings();
+  });
+  document.querySelectorAll('input[name="theme"]').forEach(r => {
+    r.addEventListener('change', e => {
+      settings.theme = e.target.value;
+      applyTheme(settings.theme);
+      saveSettings();
+    });
+  });
+
+  // Build initial cards/grid elements
+  function buildPhaseCards(){
+    phaseCardsContainer.innerHTML = '';
+    phaseProgressGrid.innerHTML = '';
+    PHASES.forEach((p, idx) => {
+      const card = document.createElement('div');
+      card.className = 'phase';
+      card.dataset.phase = p;
+      card.innerHTML = `<div class="tiny">${p === 'STUDY' ? '📚 STUDY' : p === 'WORK' ? '💼 WORK' : '🌙 REST'}</div>
+                        <div style="font-size:20px;font-weight:700;margin-top:8px" class="phaseRemaining">08:00:00</div>
+                        <div class="tiny">remaining</div>`;
+      phaseCardsContainer.appendChild(card);
+
+      const gridItem = document.createElement('div');
+      gridItem.innerHTML = `<div class="tiny">${p}</div>
+                            <div class="progress" style="margin-top:6px"><i style="width:0%"></i></div>
+                            <div class="tiny phaseElapsedText">0h 00m / 8h</div>`;
+      phaseProgressGrid.appendChild(gridItem);
+    });
+  }
+  buildPhaseCards();
+
+  // Render loop using rAF and Date.now() as truth
+  let lastSecond = -1;
+  function render(nowTime){
+    const t = Date.now();
+    const sched = computeSchedule(settings.dayStart, t);
+    const phaseIndex = sched.phaseIndex;
+    const phase = PHASES[phaseIndex];
+    const phaseStart = sched.phaseStarts[phaseIndex];
+    const phaseEnd = sched.phaseEnds[phaseIndex];
+
+    const elapsed = Math.max(0, t - phaseStart);
+    const remaining = Math.max(0, phaseEnd - t);
+
+    // Update once per second (based on Date.now())
+    const sec = Math.floor(t / 1000);
+    if (sec !== lastSecond){
+      lastSecond = sec;
+      // Current phase + remaining big
+      currentPhaseEl.textContent = phase;
+      remainingLargeEl.textContent = fmtHMS(remaining);
+
+      // Timeline labels
+      const s0 = new Date(sched.dayStart);
+      const s1 = new Date(sched.dayStart + hoursToMs(8));
+      const s2 = new Date(sched.dayStart + hoursToMs(16));
+      const s3 = new Date(sched.dayStart + hoursToMs(24));
+      const label0 = pad(s0.getHours())+':00';
+      const label1 = pad(s1.getHours())+':00';
+      const label2 = pad(s2.getHours())+':00';
+      const label3 = pad(s3.getHours()%24)+':00';
+      timelineLabels.children[0].textContent = label0;
+      timelineLabels.children[1].textContent = label1;
+      timelineLabels.children[2].textContent = label2;
+      timelineLabels.children[3].textContent = label3;
+      dayStartLabel.textContent = 'Day starts at '+pad(settings.dayStart)+':00';
+
+      // Now indicator percent
+      const dayProgress = clamp((t - sched.dayStart) / hoursToMs(24), 0, 1);
+      nowIndicator.style.left = (dayProgress * 100) + '%';
+
+      // Day progress bar
+      dayProgressBar.style.width = Math.round(dayProgress*100) + '%';
+
+      // Phase cards update
+      const cards = phaseCardsContainer.children;
+      for (let i=0;i<PHASES.length;i++){
+        const card = cards[i];
+        const start = sched.phaseStarts[i];
+        const end = sched.phaseEnds[i];
+        const rem = Math.max(0, end - t);
+        // show remaining until that phase ends in current cycle
+        card.querySelector('.phaseRemaining').textContent = fmtHMS(rem);
+        if (i === phaseIndex) card.classList.add('active'); else card.classList.remove('active');
+
+        // progress grid
+        const gridItem = phaseProgressGrid.children[i];
+        const elapsedRatio = clamp((t - start) / hoursToMs(8), 0, 1);
+        gridItem.querySelector('i').style.width = Math.round(elapsedRatio*100) + '%';
+        const elapsedH = Math.floor(elapsedRatio*8);
+        const elapsedM = Math.floor(((elapsedRatio*8)%1)*60);
+        gridItem.querySelector('.phaseElapsedText').textContent = `${elapsedH}h ${pad(elapsedM)}m / 8h`;
+      }
+    }
+
+    requestAnimationFrame(render);
+  }
+
+  // Start render
+  requestAnimationFrame(render);
+
+  // Ensure select sync visually on manual changes from other UI
+  dayStartSelect.addEventListener('input', ()=>{});
+  dayStartSelectAside.addEventListener('input', ()=>{});
+
+  // Initial save to ensure localStorage exists
+  saveSettings();
+
+  // Expose a small accessibility fallback: keyboard toggle theme (T)
+  window.addEventListener('keydown', e=>{
+    if (e.key === 'T' || e.key === 't'){
+      settings.theme = settings.theme === 'light' ? 'dark' : 'light';
+      applyTheme(settings.theme);
+      saveSettings();
+    }
+  });
+
+})();
+</script>
+</body>
+</html>
